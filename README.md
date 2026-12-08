@@ -1,17 +1,29 @@
 # Kin CPU Hard Cap — Full Module Build
 
-This repository builds the **complete Kin Magisk / KernelSU module ZIP** with the CPU hard-cap source patch applied. It does not modify the upstream repository.
+This repository builds the **complete Kin Magisk / KernelSU module ZIP** with the CPU hard-cap patch and the R2-inspired CPUFreq permission-lock layer. It does not modify the upstream repository.
 
 ## What the workflow builds
 
 1. Checks out the pinned upstream Kin-Daemon source.
-2. Applies the CPU hard-cap patch and verifies the patch checksum.
-3. Runs the upstream host regression tests.
-4. Builds the Android `arm64-v8a` `Kinetic` daemon with Android NDK r26d.
-5. Uses the upstream `build_pack.py pack` packaging process to assemble the full module ZIP from the original `magisk/` module tree, the rebuilt daemon and the SoC configurations.
-6. Validates the module ID, ARM64 ELF, ZIP integrity, required installer/service files, SoC configuration files, executable permissions and bundled APK.
+2. Applies the CPU hard-cap patch and verifies its checksum.
+3. Applies the R2-style permission-lock patch and verifies its checksum.
+4. Runs the host regression suite (42 CTest cases).
+5. Builds the Android `arm64-v8a` `Kinetic` daemon with Android NDK r26d.
+6. Uses the upstream `build_pack.py pack` process to assemble the full module ZIP from the original `magisk/` module tree, rebuilt daemon and SoC configurations.
+7. Validates the module ID, ARM64 ELF, ZIP integrity, installer/service files, SoC configuration files, executable permissions and bundled APK.
 
-The full module package includes the upstream Kin App APK. The upstream installer checks for the existing `com.ktwo.kin` package and **keeps an already-installed Kin App and its data**; it only attempts the bundled APK installation when the app is not already installed.
+## R2-inspired protection design
+
+- Kin continues to clamp every internal CPU frequency request to the user's configured hard ceiling.
+- While a ceiling is configured, Kin changes each relevant `scaling_max_freq` node to mode `0444`, following R2's permission-lock idea.
+- When Kin itself needs to change a bounded maximum, it opens a short controlled write window, writes the already-clamped value, immediately restores `0444`, and reads the value back.
+- Kin reasserts the permission lock through its existing CPU enforcement path and restores the captured baseline permission when the daemon exits or the cap is disabled.
+- The existing correction path remains as a fallback for out-of-band writes. No new high-frequency polling loop is added.
+- The lock applies whenever a user ceiling is configured, including manual modes and Auto; it is not restricted to one performance preset.
+
+**Important limitation:** `chmod 0444` is a discretionary-access-control barrier. It can block ordinary processes that lack permission to change the node, but a sufficiently privileged root/vendor process may bypass the mode bits or change them back. This is not equivalent to a kernel CPUFreq QoS request or a kernel-enforced immutable ceiling. The device test must confirm whether the MTK/OPlus writer on the target ROM is actually blocked. If it is not, the logs will report permission-lock failures or repeated external corrections; do not treat a successful build as proof of a hard kernel guarantee.
+
+The design deliberately does not disable the whole MTK/OPlus Power HAL, thermal management, PPM or other platform services. Thermal safety and normal platform control remain under the ROM/kernel.
 
 ## Upstream source
 
@@ -40,9 +52,10 @@ The artifact contains:
 - In Magisk / KernelSU, update the existing module with the **complete ZIP**, not the standalone `Kinetic` file.
 - Back up the current module and user configuration before installation.
 - The module ID remains `Kin`; the package is designed as an in-place module update.
-- Keep the existing Kin App installed. The installer is designed to preserve an existing `com.ktwo.kin` installation and app data.
-- Reboot if the manager or device does not complete the module's hot-update path.
-- This cloud build and host regression suite do not replace device-side verification. After installation, verify CPU `scaling_max_freq` under idle, touch/scroll, app switching and Auto/FSM workloads.
+- Keep the existing Kin App installed. The upstream installer is designed to preserve an existing `com.ktwo.kin` installation and app data.
+- Reboot after updating.
+- After installation, inspect the Kin log for `CPU硬上限权限锁` messages and verify `scaling_max_freq` during idle, touch/scroll, app switching and Auto/FSM workloads.
+- A successful cloud build and host test suite do not replace device-side verification.
 
 ## Scope
 
