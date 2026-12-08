@@ -1,4 +1,4 @@
-name: CPU Hard Cap - Android ARM64
+name: CPU Hard Cap - Full Kin Module (Android ARM64)
 
 on:
   push:
@@ -20,10 +20,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    name: Host tests and Android ARM64
+  build-and-pack:
+    name: Host tests, Android ARM64 and full module ZIP
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - name: Checkout build overlay
         uses: actions/checkout@v4
@@ -45,7 +45,7 @@ jobs:
       - name: Install host build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build python3
+          sudo apt-get install -y cmake ninja-build python3 zip unzip
 
       - name: Configure host regression tests
         run: cmake -S upstream -B upstream/build-host -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Debug
@@ -63,7 +63,7 @@ jobs:
           ndk-version: r26d
           add-to-path: false
 
-      - name: Build Android ARM64
+      - name: Build Android ARM64 Release
         env:
           ANDROID_NDK: ${{ steps.ndk.outputs.ndk-path }}
           BUILD_TYPE: ${{ inputs.build_type || 'Release' }}
@@ -87,25 +87,97 @@ jobs:
               print('OK', path)
           PY
 
-      - name: Prepare binary artifact and checksum
+      - name: Pack the complete official Kin module
         run: |
+          mkdir -p upstream/output
+          cp upstream/output/arm64-v8a/Kinetic upstream/output/Kinetic
+          (cd upstream && python3 build_pack.py pack)
+          module_zip="$(find upstream/output -maxdepth 1 -type f -name 'Kin-v3.2-*.zip' -print | sort | tail -n 1)"
+          test -n "$module_zip"
+          test -s "$module_zip"
           mkdir -p dist
-          cp upstream/output/arm64-v8a/Kinetic dist/Kinetic
-          chmod 755 dist/Kinetic
-          sha256sum dist/Kinetic | tee dist/SHA256SUMS.txt
+          cp "$module_zip" dist/
+          cp upstream/output/Kinetic dist/Kinetic
+
+      - name: Validate complete module ZIP
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          import glob, hashlib, struct
+
+          zips = glob.glob('dist/Kin-v3.2-*.zip')
+          assert len(zips) == 1, f'Expected exactly one module ZIP, got {zips}'
+          zip_path = Path(zips[0])
+          required = [
+              'Kinetic',
+              'module.prop',
+              'customize.sh',
+              'service.sh',
+              'post-fs-data.sh',
+              'uninstall.sh',
+              'Kin.apk',
+              'config/config_D9300.json',
+              'config/config_D9400.json',
+              'config/perapp_powermode.txt',
+              'META-INF/com/google/android/update-binary',
+          ]
+          with ZipFile(zip_path) as z:
+              assert z.testzip() is None, 'ZIP CRC check failed'
+              names = set(z.namelist())
+              missing = [name for name in required if name not in names]
+              assert not missing, f'Missing module files: {missing}'
+
+              binary = z.read('Kinetic')
+              assert binary[:6] == b'\\x7fELF\\x02\\x01', 'Kinetic is not a 64-bit little-endian ELF'
+              assert struct.unpack('<H', binary[18:20])[0] == 183, 'Kinetic is not AArch64'
+              assert binary == Path('dist/Kinetic').read_bytes(), 'Packaged Kinetic differs from built binary'
+
+              prop = z.read('module.prop').decode()
+              assert any(line == 'id=Kin' for line in prop.splitlines()), 'Unexpected module ID'
+              assert 'versionCode=' in prop, 'module.prop has no versionCode'
+
+              apk = z.read('Kin.apk')
+              upstream_apk = Path('upstream/magisk/Kin.apk').read_bytes()
+              assert apk == upstream_apk, 'Bundled Kin.apk changed unexpectedly'
+
+              for name in ['Kinetic', 'customize.sh', 'service.sh', 'post-fs-data.sh',
+                           'uninstall.sh', 'META-INF/com/google/android/update-binary']:
+                  mode = (z.getinfo(name).external_attr >> 16) & 0o777
+                  assert mode & 0o111, f'{name} is missing executable permission ({oct(mode)})'
+
+              print('Validated module:', zip_path)
+              print('Entries:', len(names))
+              print('Kinetic bytes:', len(binary))
+              print('Bundled Kin.apk bytes:', len(apk))
+              print('module.prop:', prop.replace('\\n', ' | '))
+
+          for p in [zip_path, Path('dist/Kinetic')]:
+              h = hashlib.sha256(p.read_bytes()).hexdigest()
+              print(f'{h}  {p}')
+          PY
+          sha256sum dist/* | tee dist/SHA256SUMS.txt
           cat > dist/BUILD-INFO.txt <<EOF
           Repository: ${{ github.repository }}
           Overlay commit: ${{ github.sha }}
+          Upstream repository: https://github.com/kktwo2923-creator/Kin-Daemon
           Upstream commit: 22a487a33ee94d77906237f49b14d522aa192311
           Target: Android arm64-v8a
+          Android API: 29
           NDK: r26d
           Build type: ${{ inputs.build_type || 'Release' }}
-          EOF
+          Package: complete Kin Magisk/KernelSU module ZIP
+          App: upstream bundled Kin.apk; installer preserves an already-installed com.ktwo.kin app
+          ```
 
-      - name: Upload Android ARM64 Kinetic
+      - name: Upload complete Kin module and binary
         uses: actions/upload-artifact@v4
         with:
-          name: Kin-CPU-Hard-Cap-arm64-v8a
-          path: dist/*
+          name: Kin-CPU-Hard-Cap-Full-Module-arm64-v8a
+          path: |
+            dist/Kin-v3.2-*.zip
+            dist/Kinetic
+            dist/SHA256SUMS.txt
+            dist/BUILD-INFO.txt
           if-no-files-found: error
           retention-days: 14
