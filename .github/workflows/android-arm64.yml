@@ -42,6 +42,15 @@ jobs:
           git -C upstream diff --check
           git -C upstream diff --stat
 
+      - name: Apply R2-style CPUFreq permission-lock patch
+        run: |
+          cat patch/r2-permission-lock-part-*.b64 | base64 -d | gzip -dc > /tmp/r2-cpufreq-permission-lock.patch
+          echo "74d9376b727609d61263a1dc98ba83f5ba6a519af06d48446579d89dd5d32552  /tmp/r2-cpufreq-permission-lock.patch" | sha256sum -c -
+          git -C upstream apply --check /tmp/r2-cpufreq-permission-lock.patch
+          git -C upstream apply /tmp/r2-cpufreq-permission-lock.patch
+          git -C upstream diff --check
+          git -C upstream diff --stat
+
       - name: Install host build dependencies
         run: |
           sudo apt-get update
@@ -166,6 +175,8 @@ jobs:
           NDK: r26d
           Build type: ${{ inputs.build_type || 'Release' }}
           Package: complete Kin Magisk/KernelSU module ZIP
+          CPU hard-cap: FreqWriter clamp + R2-style scaling_max_freq 0444 lock + controlled Kin write window + readback
+          Note: sysfs permission lock is DAC protection, not a kernel QoS guarantee against privileged root writers
           App: upstream bundled Kin.apk; installer preserves an already-installed com.ktwo.kin app
           EOF
           sha256sum dist/Kin-v3.2-*.zip dist/Kinetic dist/BUILD-INFO.txt | tee dist/SHA256SUMS.txt
