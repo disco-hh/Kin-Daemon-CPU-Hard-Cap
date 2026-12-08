@@ -129,7 +129,7 @@ jobs:
               assert not missing, f'Missing module files: {missing}'
 
               binary = z.read('Kinetic')
-              assert binary[:6] == b'\\x7fELF\\x02\\x01', 'Kinetic is not a 64-bit little-endian ELF'
+              assert list(binary[:6]) == [127, 69, 76, 70, 2, 1], 'Kinetic is not a 64-bit little-endian ELF'
               assert struct.unpack('<H', binary[18:20])[0] == 183, 'Kinetic is not AArch64'
               assert binary == Path('dist/Kinetic').read_bytes(), 'Packaged Kinetic differs from built binary'
 
@@ -150,7 +150,7 @@ jobs:
               print('Entries:', len(names))
               print('Kinetic bytes:', len(binary))
               print('Bundled Kin.apk bytes:', len(apk))
-              print('module.prop:', prop.replace('\\n', ' | '))
+              print('module.prop:', ' | '.join(prop.splitlines()))
 
           for p in [zip_path, Path('dist/Kinetic')]:
               h = hashlib.sha256(p.read_bytes()).hexdigest()
