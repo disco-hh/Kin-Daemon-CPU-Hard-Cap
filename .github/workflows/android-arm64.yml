@@ -156,7 +156,6 @@ jobs:
               h = hashlib.sha256(p.read_bytes()).hexdigest()
               print(f'{h}  {p}')
           PY
-          sha256sum dist/* | tee dist/SHA256SUMS.txt
           cat > dist/BUILD-INFO.txt <<EOF
           Repository: ${{ github.repository }}
           Overlay commit: ${{ github.sha }}
@@ -168,7 +167,8 @@ jobs:
           Build type: ${{ inputs.build_type || 'Release' }}
           Package: complete Kin Magisk/KernelSU module ZIP
           App: upstream bundled Kin.apk; installer preserves an already-installed com.ktwo.kin app
-          ```
+          EOF
+          sha256sum dist/Kin-v3.2-*.zip dist/Kinetic dist/BUILD-INFO.txt | tee dist/SHA256SUMS.txt
 
       - name: Upload complete Kin module and binary
         uses: actions/upload-artifact@v4
