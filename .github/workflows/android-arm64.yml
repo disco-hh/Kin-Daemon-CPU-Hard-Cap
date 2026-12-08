@@ -10,9 +10,7 @@ on:
         required: true
         default: Release
         type: choice
-        options:
-          - Release
-          - Debug
+        options: [Release, Debug]
 
 permissions:
   contents: read
@@ -35,9 +33,10 @@ jobs:
           git clone --filter=blob:none https://github.com/kktwo2923-creator/Kin-Daemon.git upstream
           git -C upstream checkout 22a487a33ee94d77906237f49b14d522aa192311
 
-      - name: Apply CPU hard-cap patch
+      - name: Reassemble and verify CPU hard-cap patch
         run: |
-          base64 -d patch/cpu-hard-cap.patch.gz.b64 | gzip -dc > /tmp/cpu-hard-cap.patch
+          cat patch/part-*.b64 | base64 -d | gzip -dc > /tmp/cpu-hard-cap.patch
+          echo "f7581d57b08bce9d987b516326ada8d4dc9a87a4e191f78e48cf663771aafdb3  /tmp/cpu-hard-cap.patch" | sha256sum -c -
           git -C upstream apply --check /tmp/cpu-hard-cap.patch
           git -C upstream apply /tmp/cpu-hard-cap.patch
           git -C upstream diff --check
@@ -64,7 +63,7 @@ jobs:
           ndk-version: r26d
           add-to-path: false
 
-      - name: Build Android ARM64 Release
+      - name: Build Android ARM64
         env:
           ANDROID_NDK: ${{ steps.ndk.outputs.ndk-path }}
           BUILD_TYPE: ${{ inputs.build_type || 'Release' }}
