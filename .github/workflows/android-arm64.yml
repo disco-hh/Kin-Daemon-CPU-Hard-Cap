@@ -1,0 +1,112 @@
+name: CPU Hard Cap - Android ARM64
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: Build configuration
+        required: true
+        default: Release
+        type: choice
+        options:
+          - Release
+          - Debug
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cpu-hard-cap-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Host tests and Android ARM64
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout build overlay
+        uses: actions/checkout@v4
+
+      - name: Checkout pinned upstream Kin-Daemon
+        run: |
+          git clone --filter=blob:none https://github.com/kktwo2923-creator/Kin-Daemon.git upstream
+          git -C upstream checkout 22a487a33ee94d77906237f49b14d522aa192311
+
+      - name: Apply CPU hard-cap patch
+        run: |
+          base64 -d patch/cpu-hard-cap.patch.gz.b64 | gzip -dc > /tmp/cpu-hard-cap.patch
+          git -C upstream apply --check /tmp/cpu-hard-cap.patch
+          git -C upstream apply /tmp/cpu-hard-cap.patch
+          git -C upstream diff --check
+          git -C upstream diff --stat
+
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build python3
+
+      - name: Configure host regression tests
+        run: cmake -S upstream -B upstream/build-host -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Debug
+
+      - name: Build host regression tests
+        run: cmake --build upstream/build-host --parallel
+
+      - name: Run host regression tests
+        run: ctest --test-dir upstream/build-host --output-on-failure --timeout 30
+
+      - name: Setup Android NDK r26d
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r26d
+          add-to-path: false
+
+      - name: Build Android ARM64 Release
+        env:
+          ANDROID_NDK: ${{ steps.ndk.outputs.ndk-path }}
+          BUILD_TYPE: ${{ inputs.build_type || 'Release' }}
+          ANDROID_PLATFORM: android-29
+          NO_LICENSE: "OFF"
+        run: |
+          chmod +x upstream/build.sh
+          cd upstream
+          ./build.sh arm64-v8a
+          test -s output/arm64-v8a/Kinetic
+          file output/arm64-v8a/Kinetic
+          readelf -h output/arm64-v8a/Kinetic | grep -E 'Class:|Machine:'
+
+      - name: Validate JSON configuration files
+        run: |
+          python3 - <<'PY'
+          import glob, json
+          for path in glob.glob('upstream/Json/*.json'):
+              with open(path, encoding='utf-8') as f:
+                  json.load(f)
+              print('OK', path)
+          PY
+
+      - name: Prepare binary artifact and checksum
+        run: |
+          mkdir -p dist
+          cp upstream/output/arm64-v8a/Kinetic dist/Kinetic
+          chmod 755 dist/Kinetic
+          sha256sum dist/Kinetic | tee dist/SHA256SUMS.txt
+          cat > dist/BUILD-INFO.txt <<EOF
+          Repository: ${{ github.repository }}
+          Overlay commit: ${{ github.sha }}
+          Upstream commit: 22a487a33ee94d77906237f49b14d522aa192311
+          Target: Android arm64-v8a
+          NDK: r26d
+          Build type: ${{ inputs.build_type || 'Release' }}
+          EOF
+
+      - name: Upload Android ARM64 Kinetic
+        uses: actions/upload-artifact@v4
+        with:
+          name: Kin-CPU-Hard-Cap-arm64-v8a
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
